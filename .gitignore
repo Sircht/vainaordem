@@ -1,0 +1,9 @@
+# Nunca publicar dados de entregas nem segredos
+*.xlsx
+*.xls
+*.csv
+*.keystore
+*.jks
+keystore.properties
+.env
+.DS_Store
