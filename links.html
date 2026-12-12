@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<script>
+  /* Mesmo tema do app, antes da pintura (sem flash). */
+  (function () {
+    var t = 'auto';
+    try {
+      var s = JSON.parse(localStorage.getItem('vainaordem-settings-v1') || '{}');
+      if (s.theme === 'light' || s.theme === 'dark' || s.theme === 'auto') t = s.theme;
+    } catch (e) {}
+    var dark = t === 'dark' ||
+      (t === 'auto' && window.matchMedia &&
+       window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<title>VaiNaOrdem — links</title>
+<meta name="description" content="Use o VaiNaOrdem no navegador, baixe o APK Android, veja o projeto no GitHub e siga @vainaordem no Instagram. Sua planilha vira rota. Você só entrega.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#5B2CBE">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#14101F">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VaiNaOrdem">
+<meta property="og:title" content="VaiNaOrdem — links">
+<meta property="og:description" content="Sua planilha vira rota. Você só entrega. Use no navegador ou baixe o app Android.">
+<meta property="og:url" content="https://sircht.github.io/vainaordem/links.html">
+<meta property="og:image" content="https://sircht.github.io/vainaordem/assets/brand/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="VaiNaOrdem — links">
+<meta name="twitter:description" content="Sua planilha vira rota. Você só entrega.">
+<meta name="twitter:image" content="https://sircht.github.io/vainaordem/assets/brand/social-preview.png">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<style>
+  :root{
+    --roxo:#5B2CBE; --roxo-escuro:#3B1A7A; --lima:#A3E635; --fundo:#F7F6FA;
+    --card:#fff; --texto:#171321; --muted:#625D73; --linha:#E7E3F0;
+    --acao:#5B2CBE; --acao-texto:#5B2CBE; --sombra:0 1px 3px rgba(60,30,140,.06);
+    color-scheme:light;
+  }
+  html[data-theme="dark"]{
+    --fundo:#14101F; --card:#1E1830; --texto:#F4F1FA; --muted:#B3A8C9;
+    --linha:#332A4D; --acao:#7A45E0; --acao-texto:#B79CFF;
+    --sombra:0 1px 3px rgba(0,0,0,.35);
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  body{margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background:var(--fundo); color:var(--texto);
+    min-height:100svh; display:flex; flex-direction:column; align-items:center;
+    padding:max(28px, env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom))}
+  main{width:100%; max-width:440px; margin:auto 0; text-align:center}
+  .mark{width:92px; height:92px}
+  h1{margin:14px 0 2px; font-size:32px; letter-spacing:.2px}
+  h1 .ordem{color:var(--acao-texto)}
+  .tag{margin:0 0 4px; color:var(--muted); font-size:13px; letter-spacing:.4px}
+  .frase{margin:10px 0 26px; font-size:17px; font-weight:600; line-height:1.4}
+  nav{display:flex; flex-direction:column; gap:12px}
+  a.btn{display:flex; align-items:center; gap:12px; min-height:64px;
+    padding:14px 18px; border-radius:16px; text-decoration:none; text-align:left;
+    background:var(--card); color:var(--texto); border:1px solid var(--linha);
+    box-shadow:var(--sombra); font-size:16.5px; font-weight:650}
+  a.btn small{display:block; margin-top:2px; font-size:13px; font-weight:500; color:var(--muted)}
+  a.btn .ico{flex:none; width:26px; height:26px; display:flex; align-items:center; justify-content:center}
+  a.btn .seta{margin-left:auto; color:var(--muted); font-size:20px; line-height:1}
+  a.btn.destaque{background:var(--acao); border-color:var(--acao); color:#fff}
+  a.btn.destaque small{color:#E9E2FB}
+  a.btn.destaque .seta{color:#fff}
+  a.btn:focus-visible{outline:3px solid var(--lima); outline-offset:2px}
+  a.btn:active{transform:scale(.99)}
+  footer{margin-top:30px; color:var(--muted); font-size:13px; line-height:1.5}
+  footer .check{color:#4D7C0F; font-weight:700}
+  html[data-theme="dark"] footer .check{color:var(--lima)}
+  @media (prefers-reduced-motion: reduce){ a.btn:active{transform:none} }
+</style>
+</head>
+<body>
+<main>
+  <svg class="mark" viewBox="0 0 1024 1024" role="img" aria-label="VaiNaOrdem"><rect width="1024" height="1024" rx="225" fill="#5B2CBE"/><path d="M235 250 L500 790 L790 235" fill="none" stroke="#fff" stroke-width="118" stroke-linecap="round" stroke-linejoin="round"/><circle cx="790" cy="235" r="112" fill="#A3E635" stroke="#5B2CBE" stroke-width="22"/><path d="M738 237 L776 277 L848 187" fill="none" stroke="#171321" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <h1>VaiNa<span class="ordem">Ordem</span></h1>
+  <p class="tag">VNO · ENTREGAS NA ORDEM</p>
+  <p class="frase">Sua planilha vira rota. Você só entrega.</p>
+
+  <nav aria-label="Links do VaiNaOrdem">
+    <a class="btn destaque" href="./">
+      <span class="ico" aria-hidden="true">🚚</span>
+      <span>Usar agora no navegador<small>Importe a planilha e siga a ordem — sem cadastro</small></span>
+      <span class="seta" aria-hidden="true">›</span>
+    </a>
+    <a class="btn" href="https://github.com/Sircht/vainaordem/releases/latest">
+      <span class="ico" aria-hidden="true">📱</span>
+      <span>Baixar APK Android<small>Com botão flutuante sobre o Maps/Waze</small></span>
+      <span class="seta" aria-hidden="true">›</span>
+    </a>
+    <a class="btn" href="https://github.com/Sircht/vainaordem">
+      <span class="ico" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      </span>
+      <span>Ver no GitHub<small>Código, versões e novidades do projeto</small></span>
+      <span class="seta" aria-hidden="true">›</span>
+    </a>
+    <a class="btn" href="https://www.instagram.com/vainaordem/">
+      <span class="ico" aria-hidden="true">📸</span>
+      <span>Instagram @vainaordem<small>Dicas de rota e bastidores do app</small></span>
+      <span class="seta" aria-hidden="true">›</span>
+    </a>
+  </nav>
+
+  <footer><span class="check">✓</span> A planilha fica no seu aparelho.<br>Sem cadastro, sem servidor guardando endereço.</footer>
+</main>
+</body>
+</html>

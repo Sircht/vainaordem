@@ -2,10 +2,11 @@
    Cache dos arquivos do site para abrir offline. OSRM (otimização por
    ruas), Google Maps e Waze continuam precisando de rede; sem rede, o
    app otimiza em linha reta e avisa na tela. */
-var CACHE = 'vainaordem-v4';
+var CACHE = 'vainaordem-v5';
 var ASSETS = [
   '.',
   'index.html',
+  'links.html',
   'app.js',
   'rota.js',
   'xlsx.full.min.js',

@@ -10,6 +10,13 @@
 </p>
 
 <p align="center">
+  <a href="https://sircht.github.io/vainaordem/"><strong>🚚 Usar agora</strong></a> ·
+  <a href="https://github.com/Sircht/vainaordem/releases/latest"><strong>📱 Baixar APK Android</strong></a> ·
+  <a href="https://www.instagram.com/vainaordem/"><strong>📸 Instagram @vainaordem</strong></a> ·
+  <a href="https://sircht.github.io/vainaordem/links.html"><strong>🔗 Todos os links</strong></a>
+</p>
+
+<p align="center">
   <img alt="Web e PWA" src="https://img.shields.io/badge/web-PWA-5B2CBE">
   <img alt="Android" src="https://img.shields.io/badge/Android-app-3B1A7A">
   <img alt="Sem servidor" src="https://img.shields.io/badge/sem-servidor-A3E635">

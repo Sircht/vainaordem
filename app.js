@@ -1055,6 +1055,17 @@
         paceDetail +
       '</article>' +
 
+      '<h2 class="section">Sobre</h2>' +
+      '<article class="card">' +
+        '<p class="hint">VaiNaOrdem · sua planilha vira rota. Você só entrega.</p>' +
+        '<nav class="aboutlinks" aria-label="Links oficiais" style="justify-content:flex-start;margin-top:4px">' +
+          '<a href="links.html">Todos os links</a>' +
+          '<a href="https://github.com/Sircht/vainaordem/releases/latest">APK Android</a>' +
+          '<a href="https://github.com/Sircht/vainaordem">GitHub</a>' +
+          '<a href="https://www.instagram.com/vainaordem/">Instagram</a>' +
+        '</nav>' +
+      '</article>' +
+
       (state
         ? '<button class="btn small ghost" id="importBtn2" style="width:100%;margin-top:18px">' +
             'Importar outra planilha</button>' +
