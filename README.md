@@ -62,6 +62,9 @@ No celular, abra o link, importe a planilha e permita a localização.
 Para instalar como app: menu do navegador → **Instalar app** /
 **Adicionar à tela inicial**.
 
+**Android (APK com botão flutuante):** baixe a versão mais recente em
+[Releases](https://github.com/Sircht/vainaordem/releases/latest).
+
 ### Rodar localmente
 
 Site estático puro, sem build:
