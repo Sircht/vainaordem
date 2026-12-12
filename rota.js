@@ -718,7 +718,7 @@
           : '<p class="subtitle">Nada pendente.</p>') +
         '</section>';
     }
-    var rota = sectionHtml('Rota otimizada',
+    var rota = sectionHtml('Rota na ordem',
       'Ordem de entrega, do primeiro ao último ponto. Marque a caixinha ao entregar.',
       input.routeItems || []);
     var carga = sectionHtml('Ordem de carregamento',
@@ -912,13 +912,17 @@
   function sanitizeSettings(raw) {
     var out = {
       navPref: 'maps', overlayEnabled: false, startFixed: null, endFixed: null,
-      useFixedStart: true, defaultStopMinutes: 3, soundEnabled: false
+      useFixedStart: true, defaultStopMinutes: 3, soundEnabled: false,
+      theme: 'auto'
     };
     if (!raw || typeof raw !== 'object') return out;
     if (raw.navPref === 'waze' || raw.navPref === 'maps') out.navPref = raw.navPref;
     out.overlayEnabled = raw.overlayEnabled === true;
     out.useFixedStart = raw.useFixedStart !== false;
     out.soundEnabled = raw.soundEnabled === true;
+    if (raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'auto') {
+      out.theme = raw.theme;
+    }
     if (typeof raw.defaultStopMinutes === 'number' &&
         isFinite(raw.defaultStopMinutes) &&
         raw.defaultStopMinutes > 0 && raw.defaultStopMinutes <= 30) {

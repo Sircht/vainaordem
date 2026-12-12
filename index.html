@@ -3,6 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<script>
+  /* Tema antes da pintura (sem flash): le a escolha salva; padrao automatico. */
+  (function () {
+    var t = 'auto';
+    try {
+      var s = JSON.parse(localStorage.getItem('vainaordem-settings-v1') || '{}');
+      if (s.theme === 'light' || s.theme === 'dark' || s.theme === 'auto') t = s.theme;
+    } catch (e) {}
+    var dark = t === 'dark' ||
+      (t === 'auto' && window.matchMedia &&
+       window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
 <title>VaiNaOrdem — entregas na ordem</title>
 <meta name="description" content="Importe a planilha de entregas, otimize a ordem das paradas e navegue pelo Google Maps ou Waze, parada por parada. A planilha fica no seu aparelho.">
 <meta name="theme-color" content="#5B2CBE">
@@ -27,6 +42,28 @@
   :root{
     --roxo:#5B2CBE; --roxo-escuro:#3B1A7A; --lima:#A3E635; --fundo:#F7F6FA; --card:#fff;
     --texto:#171321; --muted:#625D73; --ok:#4D7C0F; --warn:#B45309; --linha:#E7E3F0;
+    --acao:#5B2CBE; --lima-texto:#171321; --acao-texto:#5B2CBE; --roxo-texto:#3B1A7A;
+    --tabs-bg:#fff; --input-bg:#fff; --toast-bg:#171321; --toast-texto:#fff;
+    --badge-warn-bg:#FEF3C7; --badge-ok-bg:#ECFCCB;
+    --obs-bg:#FFFBEB; --obs-linha:#FDE68A; --obs-texto:#92400E;
+    --planilha-bg:#EFE9FC; --planilha-linha:#D6C8F5;
+    --ghost-bg:#fff; --danger-bg:#fff; --danger-texto:#B91C1C; --danger-linha:#FCA5A5;
+    --maps:#1A73E8; --waze:#05A8C7; --sombra:0 1px 3px rgba(60,30,140,.06);
+    color-scheme:light;
+  }
+  /* Modo escuro (1.9): tinta/roxo profundo da marca, sem cinza generico
+     nem neon. Lima continua so em Entregue/progresso/check. */
+  html[data-theme="dark"]{
+    --roxo-escuro:#2A1E4D; --fundo:#14101F; --card:#1E1830;
+    --texto:#F4F1FA; --muted:#B3A8C9; --ok:#BEF264; --warn:#FBBF24; --linha:#332A4D;
+    --acao:#7A45E0; --acao-texto:#B79CFF; --roxo-texto:#C4B5FD;
+    --tabs-bg:#1A1429; --input-bg:#241C3A; --toast-bg:#2E2450; --toast-texto:#F4F1FA;
+    --badge-warn-bg:#3A2A10; --badge-ok-bg:#26340F;
+    --obs-bg:#2A2110; --obs-linha:#57431A; --obs-texto:#FCD34D;
+    --planilha-bg:#2A1E4D; --planilha-linha:#4A3585;
+    --ghost-bg:transparent; --danger-bg:transparent; --danger-texto:#FCA5A5; --danger-linha:#8A3A44;
+    --waze:#027A99; --sombra:0 1px 3px rgba(0,0,0,.35);
+    color-scheme:dark;
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
   body{margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -35,7 +72,7 @@
     border-bottom:1px solid var(--linha)}
   header .mark{width:40px; height:40px; flex:none}
   header h1{margin:0; font-size:24px; letter-spacing:.2px; color:var(--texto)}
-  header h1 .ordem{color:var(--roxo)}
+  header h1 .ordem{color:var(--acao-texto)}
   header p{margin:1px 0 0; color:var(--muted); font-size:13px}
   #busy{display:none; background:var(--roxo-escuro); color:#fff; padding:10px 16px; font-size:14px}
   #busy.show{display:block}
@@ -46,41 +83,41 @@
   #progressStrip.show{display:block}
   #progressRow{display:flex; align-items:center; gap:8px; max-width:640px; margin:0 auto}
   #progressText{flex:1; min-width:0; font-size:14.5px; font-weight:650;
-    color:var(--roxo-escuro); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-  #reoptBtn{background:none; border:0; color:var(--roxo); font-size:19px;
+    color:var(--roxo-texto); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  #reoptBtn{background:none; border:0; color:var(--acao-texto); font-size:19px;
     line-height:1; padding:4px 2px; cursor:pointer}
   .bar{height:5px; background:var(--linha); border-radius:99px; overflow:hidden;
     max-width:640px; margin:7px auto 0}
   #progress{height:100%; width:0; background:var(--lima); transition:width .3s}
   main{padding:8px 14px 0; max-width:640px; margin:0 auto}
-  h2.section{font-size:15px; text-transform:uppercase; letter-spacing:.6px; color:var(--roxo-escuro);
+  h2.section{font-size:15px; text-transform:uppercase; letter-spacing:.6px; color:var(--roxo-texto);
     margin:18px 2px 8px}
   .hint{color:var(--muted); font-size:14px; margin:0 2px 10px}
   .card{background:var(--card); border:1px solid var(--linha); border-radius:16px;
-    padding:14px; margin-bottom:10px; box-shadow:0 1px 3px rgba(60,30,140,.06)}
+    padding:14px; margin-bottom:10px; box-shadow:var(--sombra)}
   .card.done{opacity:.55}
-  body.dragover #empty{outline:2.5px dashed var(--roxo); outline-offset:-14px; border-radius:20px}
+  body.dragover #empty{outline:2.5px dashed var(--acao-texto); outline-offset:-14px; border-radius:20px}
   @keyframes cardIn{from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none}}
   .card.enter{animation:cardIn .28s ease-out}
   .depois{margin-top:12px; padding-top:10px; border-top:1px solid var(--linha);
     color:var(--muted); font-size:13.5px; white-space:nowrap; overflow:hidden;
     text-overflow:ellipsis}
   .cardhead{display:flex; gap:12px; align-items:flex-start}
-  .pos{background:var(--roxo); color:#fff; font-weight:700; min-width:38px; height:38px;
+  .pos{background:var(--acao); color:#fff; font-weight:700; min-width:38px; height:38px;
     border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:16px}
-  .card.done .pos{background:var(--lima); color:var(--texto)}
+  .card.done .pos{background:var(--lima); color:var(--lima-texto)}
   .cardtitle{flex:1; min-width:0}
   .addr{font-weight:650; font-size:16.5px; line-height:1.3}
   .sub{color:var(--muted); font-size:13.5px; margin-top:2px}
-  .pkg{text-align:center; font-weight:700; font-size:18px; color:var(--roxo-escuro)}
+  .pkg{text-align:center; font-weight:700; font-size:18px; color:var(--roxo-texto)}
   .pkg small{display:block; font-weight:400; font-size:10.5px; color:var(--muted)}
   .badge{display:inline-block; font-size:11.5px; font-weight:600; border-radius:99px;
     padding:2px 9px; margin:8px 6px 0 0}
-  .badge.warn{background:#FEF3C7; color:var(--warn)}
-  .badge.ok{background:#ECFCCB; color:var(--ok)}
-  .obs{margin-top:10px; background:#FFFBEB; border:1px solid #FDE68A; color:#92400E;
+  .badge.warn{background:var(--badge-warn-bg); color:var(--warn)}
+  .badge.ok{background:var(--badge-ok-bg); color:var(--ok)}
+  .obs{margin-top:10px; background:var(--obs-bg); border:1px solid var(--obs-linha); color:var(--obs-texto);
     border-radius:10px; padding:8px 10px; font-size:14px}
-  .planilha{margin-top:10px; background:#EFE9FC; border:1px solid #D6C8F5; color:var(--roxo-escuro);
+  .planilha{margin-top:10px; background:var(--planilha-bg); border:1px solid var(--planilha-linha); color:var(--roxo-texto);
     border-radius:10px; padding:8px 10px; font-size:14.5px; font-weight:650}
   .planilha .rotapos{display:block; margin-top:2px; font-size:12.5px; font-weight:500; color:var(--muted)}
   .pkgs{margin-top:10px; display:flex; flex-direction:column; gap:5px}
@@ -89,15 +126,15 @@
   .navrow{display:flex; gap:8px; margin-top:12px}
   .btn{flex:1; display:flex; align-items:center; justify-content:center; text-decoration:none;
     border:0; cursor:pointer; font-size:16px; font-weight:650; border-radius:12px;
-    padding:15px 8px; color:#fff; background:var(--roxo)}
-  .btn.maps{background:#1A73E8}
-  .btn.waze{background:#05A8C7}
-  .btn.primary{background:var(--lima); color:var(--texto)}
-  .btn.ghost{background:#fff; color:var(--roxo-escuro); border:1.5px solid var(--roxo)}
+    padding:15px 8px; color:#fff; background:var(--acao)}
+  .btn.maps{background:var(--maps)}
+  .btn.waze{background:var(--waze)}
+  .btn.primary{background:var(--lima); color:var(--lima-texto)}
+  .btn.ghost{background:var(--ghost-bg); color:var(--roxo-texto); border:1.5px solid var(--acao-texto)}
   .btn.small{padding:11px 8px; font-size:14px}
-  .btn.danger{background:#fff; color:#B91C1C; border:1.5px solid #FCA5A5}
+  .btn.danger{background:var(--danger-bg); color:var(--danger-texto); border:1.5px solid var(--danger-linha)}
   .btn:disabled{opacity:.4}
-  .expand{width:100%; background:none; border:0; color:var(--roxo); font-weight:600;
+  .expand{width:100%; background:none; border:0; color:var(--acao-texto); font-weight:600;
     font-size:14px; padding:2px 0 12px; cursor:pointer}
   #empty{max-width:640px; margin:0 auto; padding:36px 18px; text-align:center}
   #empty .mark{width:76px; height:76px}
@@ -107,18 +144,18 @@
   .finished{text-align:center; padding:44px 16px; font-size:44px}
   .finished h2{font-size:24px; margin:10px 0 4px}
   .finished p{color:var(--muted); font-size:15px}
-  #tabs{position:fixed; left:0; right:0; bottom:0; display:none; background:#fff;
+  #tabs{position:fixed; left:0; right:0; bottom:0; display:none; background:var(--tabs-bg);
     border-top:1px solid var(--linha); padding-bottom:env(safe-area-inset-bottom); z-index:10}
   #tabs button{flex:1; background:none; border:0; padding:13px 4px; font-size:14.5px;
     font-weight:600; color:var(--muted); cursor:pointer}
-  #tabs button.active{color:var(--roxo); box-shadow:inset 0 3px 0 var(--roxo)}
+  #tabs button.active{color:var(--acao-texto); box-shadow:inset 0 3px 0 var(--acao-texto)}
   .check{display:flex; gap:9px; align-items:flex-start; font-size:14.5px; margin:14px 0 6px; line-height:1.4}
-  .check input{width:20px; height:20px; margin-top:1px; accent-color:var(--roxo)}
+  .check input{width:20px; height:20px; margin-top:1px; accent-color:var(--acao)}
   .manual{display:flex; gap:8px; margin:12px 0; align-items:center}
   .manual input{flex:1; min-width:0; font-size:15px; padding:12px; border:1.5px solid var(--linha);
-    border-radius:10px; background:#fff; color:var(--texto)}
+    border-radius:10px; background:var(--input-bg); color:var(--texto)}
   .manual .unit{color:var(--muted); font-size:14px}
-  #toast{position:fixed; left:14px; right:14px; bottom:92px; background:var(--texto); color:#fff;
+  #toast{position:fixed; left:14px; right:14px; bottom:92px; background:var(--toast-bg); color:var(--toast-texto);
     border-radius:12px; padding:13px 15px; font-size:14.5px; opacity:0; pointer-events:none;
     transition:opacity .25s; z-index:20; display:flex; align-items:center; gap:12px}
   #toast.show{opacity:1}
@@ -129,11 +166,18 @@
   details.advanced{margin-top:6px}
   details.advanced summary{color:var(--muted); font-size:14px; font-weight:600;
     padding:8px 2px; cursor:pointer}
-  details.problems{background:#FFFBEB; border:1px solid #FDE68A; border-radius:12px;
+  details.problems{background:var(--obs-bg); border:1px solid var(--obs-linha); border-radius:12px;
     padding:10px 12px; margin:14px 0 4px}
-  details.problems summary{color:#92400E; font-size:14px; font-weight:650; cursor:pointer}
-  .danger-link{display:block; width:100%; background:none; border:0; color:#B91C1C;
+  details.problems summary{color:var(--obs-texto); font-size:14px; font-weight:650; cursor:pointer}
+  .danger-link{display:block; width:100%; background:none; border:0; color:var(--danger-texto);
     font-size:14.5px; font-weight:600; padding:14px 0 4px; cursor:pointer; text-align:center}
+
+  /* Aparencia: segmented compacto dentro do card de som, sem tela nova */
+  .seg{display:flex; gap:3px; background:var(--fundo); border:1px solid var(--linha);
+    border-radius:12px; padding:3px; margin-bottom:6px}
+  .seg button{flex:1; background:none; border:0; border-radius:9px; padding:10px 4px;
+    font-size:14.5px; font-weight:600; color:var(--muted); cursor:pointer}
+  .seg button.active{background:var(--acao); color:#fff}
 </style>
 </head>
 <body>
@@ -147,8 +191,8 @@
 <div id="progressStrip">
   <div id="progressRow">
     <div id="progressText"></div>
-    <button id="reoptBtn" title="Reotimizar da minha localização"
-      aria-label="Reotimizar da minha localização">↻</button>
+    <button id="reoptBtn" title="Refazer a ordem da minha localização"
+      aria-label="Refazer a ordem da minha localização">↻</button>
   </div>
   <div class="bar"><div id="progress"></div></div>
 </div>
@@ -166,7 +210,7 @@
 
 <nav id="tabs">
   <button data-tab="proxima">Próxima</button>
-  <button data-tab="paradas">Pontos</button>
+  <button data-tab="paradas">Paradas</button>
   <button data-tab="carregamento">Carregamento</button>
   <button data-tab="ajustes">Ajustes</button>
 </nav>
