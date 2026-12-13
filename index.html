@@ -18,20 +18,20 @@
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   })();
 </script>
-<title>VaiNaOrdem — entregas na ordem</title>
+<title>VaiNaOrdem: entregas na ordem</title>
 <meta name="description" content="Importe a planilha de entregas, otimize a ordem das paradas e navegue pelo Google Maps ou Waze, parada por parada. A planilha fica no seu aparelho.">
 <meta name="theme-color" content="#5B2CBE">
 <!-- Compartilhamento: trocar a URL base quando o GitHub Pages estiver no ar -->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VaiNaOrdem">
-<meta property="og:title" content="VaiNaOrdem — entregas na ordem">
+<meta property="og:title" content="VaiNaOrdem: entregas na ordem">
 <meta property="og:description" content="Sua planilha vira rota. Você só entrega. Importe a planilha, otimize as paradas e navegue pelo Maps ou Waze.">
 <meta property="og:url" content="https://sircht.github.io/vainaordem/">
 <meta property="og:image" content="https://sircht.github.io/vainaordem/assets/brand/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="VaiNaOrdem — entregas na ordem">
+<meta name="twitter:title" content="VaiNaOrdem: entregas na ordem">
 <meta name="twitter:description" content="Sua planilha vira rota. Você só entrega.">
 <meta name="twitter:image" content="https://sircht.github.io/vainaordem/assets/brand/social-preview.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -141,6 +141,28 @@
   #empty h2{margin:10px 0 6px}
   #empty p{color:var(--muted); font-size:14px; margin:14px 0 0}
   #empty .btn{width:100%; margin-top:18px; padding:17px}
+
+  /* Resumo do fim do dia: substitui a tela de concluido e abre pelo
+     botao discreto na linha de progresso, sem tela nova */
+  #summaryBtn{background:none; border:0; color:var(--acao-texto);
+    font-size:13.5px; font-weight:700; padding:4px 2px; cursor:pointer;
+    white-space:nowrap}
+  .summary{background:var(--card); border:1px solid var(--linha);
+    border-radius:18px; padding:18px 16px 14px; margin:14px 0 10px;
+    box-shadow:var(--sombra)}
+  .sumhead{display:flex; gap:12px; align-items:center}
+  .sumcheck{flex:none; width:46px; height:46px; border-radius:50%;
+    background:var(--lima); color:var(--lima-texto); font-size:26px;
+    font-weight:800; display:flex; align-items:center; justify-content:center}
+  .sumhead h2{margin:0; font-size:22px}
+  .sumhead p{margin:2px 0 0; color:var(--muted); font-size:14.5px}
+  .sumgrid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:16px 0 6px}
+  .sumcell{background:var(--fundo); border:1px solid var(--linha);
+    border-radius:14px; padding:12px}
+  .sumcell strong{display:block; font-size:30px; line-height:1.05;
+    color:var(--roxo-texto)}
+  .sumcell span{display:block; margin-top:3px; color:var(--muted);
+    font-size:13px; font-weight:600}
   .finished{text-align:center; padding:44px 16px; font-size:44px}
   .finished h2{font-size:24px; margin:10px 0 4px}
   .finished p{color:var(--muted); font-size:15px}
@@ -184,6 +206,32 @@
   .aboutlinks a{color:var(--acao-texto); font-weight:600; text-decoration:none;
     padding:8px 2px}
   #empty .aboutlinks{margin-top:26px}
+
+  /* Dados: endereco digitado, lista manual e comeco/fim por endereco */
+  textarea.addrtext{width:100%; font:inherit; font-size:15px; line-height:1.4;
+    padding:12px; border:1.5px solid var(--linha); border-radius:10px;
+    background:var(--input-bg); color:var(--texto); resize:vertical}
+  .addrrow{display:flex; gap:8px; margin:8px 0}
+  .addrrow input{flex:1; min-width:0; font-size:15px; padding:12px;
+    border:1.5px solid var(--linha); border-radius:10px;
+    background:var(--input-bg); color:var(--texto)}
+  .addrrow .btn{flex:none; padding-left:20px; padding-right:20px}
+  .fixedblock{padding:12px 0 4px; border-top:1px solid var(--linha)}
+  .fixedblock .hint{margin-bottom:4px}
+  .manualitem{display:flex; gap:10px; align-items:flex-start;
+    padding:10px 0; border-top:1px solid var(--linha)}
+  .manualmain{flex:1; min-width:0}
+  .manualmain strong{display:block; font-size:15px; line-height:1.3;
+    word-break:break-word}
+  .manualstatus{display:block; color:var(--muted); font-size:13px;
+    margin-top:2px; word-break:break-word}
+  .manualstatus.ok{color:var(--ok)}
+  .manualstatus.erro{color:var(--danger-texto)}
+  .manualactions{display:flex; flex-direction:column; gap:2px}
+  .manualactions button{background:none; border:0; color:var(--acao-texto);
+    font-weight:650; font-size:13.5px; padding:5px 2px; cursor:pointer;
+    text-align:right}
+  #empty .btn.secondary{margin-top:10px}
 </style>
 </head>
 <body>
@@ -197,6 +245,7 @@
 <div id="progressStrip">
   <div id="progressRow">
     <div id="progressText"></div>
+    <button id="summaryBtn" title="Ver o resumo do dia">Resumo</button>
     <button id="reoptBtn" title="Refazer a ordem da minha localização"
       aria-label="Refazer a ordem da minha localização">↻</button>
   </div>
@@ -207,7 +256,9 @@
   <svg class="mark" viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="225" fill="#5B2CBE"/><path d="M235 250 L500 790 L790 235" fill="none" stroke="#fff" stroke-width="118" stroke-linecap="round" stroke-linejoin="round"/><circle cx="790" cy="235" r="112" fill="#A3E635" stroke="#5B2CBE" stroke-width="22"/><path d="M738 237 L776 277 L848 187" fill="none" stroke="#171321" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>
   <h2>Nenhuma rota ainda</h2>
   <button class="btn" id="importBtn">📂 Importar planilha</button>
-  <p>ou arraste a planilha (.xlsx/.csv) para cá</p>
+  <button class="btn ghost secondary" id="manualBtn">✍️ Digitar endereços</button>
+  <p>ou arraste a planilha (.xlsx/.csv) para cá. Sem planilha, digite ou
+  cole os endereços e otimize do mesmo jeito.</p>
   <nav class="aboutlinks" aria-label="Links oficiais">
     <a href="https://github.com/Sircht/vainaordem/releases/latest">APK Android</a>
     <a href="https://github.com/Sircht/vainaordem">GitHub</a>

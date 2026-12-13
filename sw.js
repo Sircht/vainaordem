@@ -1,4 +1,4 @@
-/* VaiNaOrdem — service worker simples.
+/* VaiNaOrdem: service worker simples.
    Cache dos arquivos do site para abrir offline. OSRM (otimização por
    ruas), Google Maps e Waze continuam precisando de rede; sem rede, o
    app otimiza em linha reta e avisa na tela. */

@@ -266,7 +266,7 @@
         if (d > 75) {
           problems.push({
             linha: p.linha, codigo: p.code, endereco: p.address,
-            motivo: 'coordenada a ' + Math.round(d) + ' km do restante da rota — confira',
+            motivo: 'coordenada a ' + Math.round(d) + ' km do restante da rota, confira',
             tipo: 'alerta'
           });
         }
@@ -278,7 +278,7 @@
       s.packages.forEach(function (p) {
         problems.push({
           linha: p.linha, codigo: p.code, endereco: p.address,
-          motivo: 'mesmo Stop/endereço com coordenadas divergentes — ponto separado para revisão',
+          motivo: 'mesmo Stop/endereço com coordenadas divergentes, ponto separado para revisão',
           tipo: 'alerta'
         });
       });
@@ -405,6 +405,143 @@
       }
     });
     return stops;
+  }
+
+
+  /* ---------- enderecos digitados (sem planilha) ---------- */
+  var MAX_MANUAL = 100; // teto tecnico de enderecos digitados por rota
+
+  /* Um endereco por linha. Aceita lista colada do WhatsApp ou do papel,
+     com numeracao ou marcador na frente de cada linha. */
+  function parseManualAddresses(text) {
+    return String(text == null ? '' : text).split(/\r?\n/)
+      .map(function (line) {
+        return line.trim()
+          .replace(/^[-*\u2022]\s+/, '')
+          .replace(/^\d+\s*[.)-]\s+/, '')
+          .trim();
+      })
+      .filter(Boolean)
+      .slice(0, MAX_MANUAL);
+  }
+
+  /* Monta paradas no mesmo formato da planilha a partir de enderecos ja
+     localizados ({address, lat, lon, bairro, city, cep}). Endereco igual
+     no mesmo ponto vira uma parada com mais de um pacote. Item sem
+     coordenada valida vira problema e nao trava os demais. */
+  function buildManualStops(entries) {
+    var stops = [], byKey = {}, problems = [], total = 0;
+    (Array.isArray(entries) ? entries : []).slice(0, MAX_MANUAL)
+      .forEach(function (e, i) {
+        var address = clean(e && e.address);
+        var point = { lat: e && e.lat, lon: e && e.lon };
+        if (!address || !validPoint(point)) {
+          problems.push({
+            linha: i + 1, codigo: '', endereco: address,
+            motivo: !address ? 'endereço vazio' : 'endereço não localizado',
+            tipo: 'excluido'
+          });
+          return;
+        }
+        total++;
+        var key = 'manual:' + hashStr(normAddress(address) + '|' + locationKey(point));
+        var stop = byKey[key];
+        if (!stop) {
+          stop = {
+            id: key, stopLabel: null, stopNum: null, semSequencia: true,
+            manual: true, subLabel: null, unitLabel: unitLabel(address),
+            packages: [], lat: point.lat, lon: point.lon,
+            address: address, bairro: clean(e.bairro), city: clean(e.city),
+            cep: clean(e.cep), codes: [], observacoes: [], sequences: [],
+            ordemOriginal: stops.length, locationKey: locationKey(point)
+          };
+          var obs = observacaoDoEndereco(address);
+          if (obs) stop.observacoes.push(obs);
+          byKey[key] = stop;
+          stops.push(stop);
+        }
+        stop.packages.push({
+          linha: i + 1, sequence: '', stop: '', code: '', address: address,
+          bairro: stop.bairro, city: stop.city, cep: stop.cep,
+          lat: point.lat, lon: point.lon
+        });
+      });
+    return { stops: stops, totalPacotes: total, problems: problems };
+  }
+
+  /* Resposta do OpenStreetMap Nominatim: primeiro resultado valido. */
+  function parseGeocodeResults(data) {
+    if (!Array.isArray(data)) return null;
+    for (var i = 0; i < data.length; i++) {
+      var r = data[i] || {};
+      var lat = toNumber(r.lat), lon = toNumber(r.lon);
+      if (!validPoint({ lat: lat, lon: lon })) continue;
+      var a = r.address || {};
+      return {
+        lat: lat, lon: lon,
+        displayName: clean(r.display_name),
+        bairro: clean(a.suburb || a.neighbourhood || a.city_district),
+        city: clean(a.city || a.town || a.village || a.municipality),
+        cep: clean(a.postcode)
+      };
+    }
+    return null;
+  }
+
+
+  /* Resposta do Photon (busca do OpenStreetMap): primeiro resultado
+     valido. Rua sem numero exato volta como ponto da rua, e o nome
+     exibido mostra isso para a pessoa conferir antes de otimizar. */
+  function parsePhotonResults(data) {
+    var features = data && Array.isArray(data.features) ? data.features : [];
+    for (var i = 0; i < features.length; i++) {
+      var f = features[i] || {};
+      var coords = f.geometry && f.geometry.coordinates;
+      if (!Array.isArray(coords) || coords.length < 2) continue;
+      var lat = toNumber(coords[1]), lon = toNumber(coords[0]);
+      if (!validPoint({ lat: lat, lon: lon })) continue;
+      var p = f.properties || {};
+      var street = clean(p.street || p.name);
+      var line1 = street + (p.housenumber ? ', ' + clean(p.housenumber) : '');
+      var display = [line1, clean(p.district), clean(p.city),
+        clean(p.state)].filter(Boolean).join(', ');
+      return {
+        lat: lat, lon: lon,
+        displayName: display || clean(p.name),
+        bairro: clean(p.district),
+        city: clean(p.city),
+        cep: clean(p.postcode)
+      };
+    }
+    return null;
+  }
+
+  /* Rascunho de enderecos digitados salvo no aparelho. */
+  function sanitizeManualDraft(raw) {
+    if (!Array.isArray(raw)) return [];
+    var out = [];
+    raw.slice(0, MAX_MANUAL).forEach(function (e, i) {
+      if (!e || typeof e !== 'object') return;
+      var address = clean(e.address).slice(0, 240);
+      if (!address) return;
+      var ok = validPoint(e) && e.status === 'ok';
+      out.push({
+        id: typeof e.id === 'string' && e.id ? e.id.slice(0, 40) : 'manual-' + i,
+        address: address,
+        lat: ok ? e.lat : null,
+        lon: ok ? e.lon : null,
+        displayName: ok ? clean(e.displayName).slice(0, 240) : '',
+        bairro: ok ? clean(e.bairro) : '',
+        city: ok ? clean(e.city) : '',
+        cep: ok ? clean(e.cep) : '',
+        status: ok ? 'ok' : (e.status === 'erro' ? 'erro' : 'pendente'),
+        error: !ok && e.status === 'erro'
+          ? (clean(e.error).slice(0, 160) ||
+            'Endereço não localizado. Confira e tente de novo.')
+          : ''
+      });
+    });
+    return out;
   }
 
   /* Migra o estado salvo por versoes <= 1.3 (paradas agrupadas so por Stop,
@@ -676,6 +813,84 @@
     };
   }
 
+
+  /* Resumo do fim do dia: so dado real do estado.
+     Entrada: estado da rota (stops, status, deliveredAt, startedAt) e now.
+     Tempo e ritmo so existem com inicio registrado e plausivel (ate 24 h);
+     sem isso voltam null e a tela nao mostra numero inventado. */
+  function summarizeDay(state, now) {
+    var stops = state && Array.isArray(state.stops) ? state.stops : [];
+    var status = (state && state.status) || {};
+    var deliveredAt = (state && state.deliveredAt) || {};
+    var out = {
+      totalStops: stops.length, deliveredStops: 0, pendingStops: 0,
+      totalPackages: 0, deliveredPackages: 0, pendingPackages: 0,
+      complete: false, percent: 0,
+      startedAt: null, finishedAt: null, elapsedMs: null,
+      pacePerHour: null, avgMinutesPerStop: null
+    };
+    var lastDelivery = null;
+    stops.forEach(function (s) {
+      var pkgs = Array.isArray(s.packages) ? s.packages.length : 0;
+      out.totalPackages += pkgs;
+      if (status[s.id]) {
+        out.deliveredStops++; out.deliveredPackages += pkgs;
+        var t = deliveredAt[s.id];
+        if (typeof t === 'number' && isFinite(t) && t > 0 &&
+            (lastDelivery == null || t > lastDelivery)) lastDelivery = t;
+      } else {
+        out.pendingStops++; out.pendingPackages += pkgs;
+      }
+    });
+    out.complete = out.totalStops > 0 && out.pendingStops === 0;
+    out.percent = out.totalStops
+      ? Math.round(out.deliveredStops * 100 / out.totalStops) : 0;
+    if (out.complete) out.finishedAt = lastDelivery;
+    var start = state && typeof state.startedAt === 'number' &&
+      isFinite(state.startedAt) && state.startedAt > 0 ? state.startedAt : null;
+    var end = out.complete && lastDelivery ? lastDelivery : now;
+    if (start && typeof end === 'number' && isFinite(end) && end >= start &&
+        end - start <= 24 * 60 * 60 * 1000) {
+      out.startedAt = start;
+      out.elapsedMs = end - start;
+      if (out.deliveredStops > 0 && out.elapsedMs >= 60000) {
+        out.pacePerHour = out.deliveredStops / (out.elapsedMs / 3600000);
+        out.avgMinutesPerStop = out.elapsedMs / 60000 / out.deliveredStops;
+      }
+    }
+    return out;
+  }
+
+  function fmtDuration(ms) {
+    if (ms == null || !isFinite(ms) || ms < 0) return null;
+    var min = Math.round(ms / 60000);
+    if (min < 60) return min + ' min';
+    var h = Math.floor(min / 60), m = min % 60;
+    return h + 'h' + (m ? String(m).padStart(2, '0') : '');
+  }
+
+  /* Linhas do card compartilhavel: rotulo e valor, na ordem de leitura.
+     Linha sem dado real nao entra. etaLabel e opcional (previsao). */
+  function summaryCardLines(summary, etaLabel) {
+    var lines = [
+      { label: summary.deliveredStops === 1 ? 'parada entregue' : 'paradas entregues',
+        value: String(summary.deliveredStops) },
+      { label: summary.deliveredPackages === 1 ? 'pacote entregue' : 'pacotes entregues',
+        value: String(summary.deliveredPackages) }
+    ];
+    var dur = fmtDuration(summary.elapsedMs);
+    if (dur) lines.push({ label: summary.complete ? 'tempo de rota' : 'tempo até agora', value: dur });
+    if (summary.pacePerHour != null) {
+      lines.push({ label: 'ritmo', value: summary.pacePerHour.toFixed(1).replace('.', ',') + '/h' });
+    }
+    if (summary.pendingStops > 0) {
+      lines.push({ label: summary.pendingStops === 1 ? 'parada faltando' : 'paradas faltando',
+        value: String(summary.pendingStops) });
+    }
+    if (etaLabel) lines.push({ label: 'previsão de término', value: etaLabel });
+    return lines;
+  }
+
   /* ---------- impressao (item 2 da 1.4) ---------- */
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -727,7 +942,7 @@
     // So a folha pedida: nao expor a rota inteira em duplicidade no PDF.
     var sections = input.first === 'carregamento' ? carga : rota;
     return '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">' +
-      '<title>VaiNaOrdem — rota</title><style>' +
+      '<title>VaiNaOrdem: rota</title><style>' +
       '@page{margin:12mm}' +
       'body{font-family:sans-serif;color:#000;background:#fff;margin:0;font-size:12pt}' +
       'h1{font-size:18pt;margin:0 0 2mm;color:#171321}' +
@@ -755,7 +970,7 @@
       '<path d="M235 250 L500 790 L790 235" fill="none" stroke="#fff" stroke-width="118" stroke-linecap="round" stroke-linejoin="round"/>' +
       '<circle cx="790" cy="235" r="112" fill="#A3E635" stroke="#5B2CBE" stroke-width="22"/>' +
       '<path d="M738 237 L776 277 L848 187" fill="none" stroke="#171321" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-      'VaiNa<span class="ordem">Ordem</span> — ' + escHtml(input.dateLabel || '') + '</h1>' +
+      'VaiNa<span class="ordem">Ordem</span>: ' + escHtml(input.dateLabel || '') + '</h1>' +
       '<p class="summary">' + escHtml(input.summary || '') + '</p>' +
       sections +
       '</body></html>';
@@ -825,6 +1040,7 @@
           ? s.observacoes.map(clean).filter(Boolean) : [];
         s.sequences = Array.isArray(s.sequences)
           ? s.sequences.map(clean).filter(Boolean) : [];
+        s.manual = s.manual === true;
         s.subLabel = typeof s.subLabel === 'string' ? s.subLabel : null;
         s.unitLabel = typeof s.unitLabel === 'string' ? s.unitLabel : unitLabel(s.address);
         s.locationKey = locationKey(s);
@@ -880,13 +1096,17 @@
           };
         }) : [];
       var totalPacotes = stops.reduce(function (a, s) { return a + s.packages.length; }, 0);
+      var source = raw.source === 'manual' ? 'manual' : 'planilha';
       var state = {
+        source: source,
         stops: stops,
         order: order,
         status: status,
         deliveredAt: deliveredAt,
-        startedAt: typeof raw.startedAt === 'number' && isFinite(raw.startedAt)
-          ? raw.startedAt : Date.now(),
+        // Rota antiga sem registro de inicio fica sem inicio: o resumo
+        // mostra so o que sabe, sem inventar horario nem tempo.
+        startedAt: typeof raw.startedAt === 'number' && isFinite(raw.startedAt) &&
+          raw.startedAt > 0 ? raw.startedAt : null,
         rev: typeof raw.rev === 'number' && isFinite(raw.rev) ? raw.rev : 0,
         method: raw.method === 'ruas' || raw.method === 'linha-reta' ? raw.method : null,
         startLabel: typeof raw.startLabel === 'string' ? raw.startLabel : null,
@@ -900,7 +1120,7 @@
         totalPacotes: totalPacotes,
         totalPlanilha: typeof raw.totalPlanilha === 'number' &&
           raw.totalPlanilha >= totalPacotes ? raw.totalPlanilha : totalPacotes,
-        totalStops: Object.keys(labels).length,
+        totalStops: source === 'manual' ? stops.length : Object.keys(labels).length,
         importedAt: typeof raw.importedAt === 'string' ? raw.importedAt : null
       };
       return { state: state, recovered: recovered };
@@ -908,6 +1128,7 @@
       return { state: null, recovered: true };
     }
   }
+
 
   function sanitizeSettings(raw) {
     var out = {
@@ -933,7 +1154,10 @@
       if (validPoint(p)) {
         out[key] = {
           lat: p.lat, lon: p.lon,
-          label: typeof p.label === 'string' ? p.label.slice(0, 60) : 'ponto fixo'
+          label: typeof p.label === 'string' ? p.label.slice(0, 160) : 'ponto fixo',
+          address: typeof p.address === 'string' ? clean(p.address).slice(0, 240) : '',
+          source: ['endereco', 'localizacao', 'coordenadas'].indexOf(p.source) >= 0
+            ? p.source : ''
         };
       }
     });
@@ -943,6 +1167,11 @@
   return {
     parseRows: parseRows,
     parseCsv: parseCsv,
+    parseManualAddresses: parseManualAddresses,
+    buildManualStops: buildManualStops,
+    parseGeocodeResults: parseGeocodeResults,
+    parsePhotonResults: parsePhotonResults,
+    sanitizeManualDraft: sanitizeManualDraft,
     validateState: validateState,
     sanitizeSettings: sanitizeSettings,
     repairOrder: repairOrder,
@@ -960,6 +1189,10 @@
     orderCost: orderCost,
     optimize: optimize,
     estimateFinish: estimateFinish,
+    summarizeDay: summarizeDay,
+    fmtDuration: fmtDuration,
+    summaryCardLines: summaryCardLines,
+    MAX_MANUAL: MAX_MANUAL,
     observacaoDoEndereco: observacaoDoEndereco
   };
 });

@@ -15,6 +15,15 @@
     theme: 'auto'               // 'auto' | 'light' | 'dark'
   };
   var history = [];
+  var LS_MANUAL = 'vainaordem-manual-v1';
+  var LS_GEOCODE = 'vainaordem-geocode-v1';
+  var manualDraft = [];        // enderecos digitados ainda nao viraram rota
+  var manualTextDraft = '';
+  var editingManualId = null;
+  var manualBusy = false;
+  var geocodeCache = {};
+  var lastGeocodeAt = 0;
+  var geocodeQueue = Promise.resolve();
   var tab = 'proxima';
   var expandedId = null;
   var busy = false;
@@ -64,14 +73,14 @@
     });
   }
   function fmtKm(km) {
-    if (km == null || !isFinite(km)) return '—';
+    if (km == null || !isFinite(km)) return 'a calcular';
     return km < 10 ? km.toFixed(1).replace('.', ',') + ' km' : Math.round(km) + ' km';
   }
   function fmtHora(ms) {
     var d = new Date(ms);
     return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
   }
-  /* Toast unico. Com {undo:true} mostra "Desfazer" por alguns segundos —
+  /* Toast unico. Com {undo:true} mostra "Desfazer" por alguns segundos,
      e assim que o Desfazer vive agora, sem botao permanente na tela. */
   var toastUndoActive = false;
   function toast(msg, opts) {
@@ -233,6 +242,7 @@
     catch (e) { warnSaveFailure(); }
     mirrorToNative();
   }
+
   /* Espelha o estado necessario para a camada nativa agir com o app em
      segundo plano (botao flutuante): ordem, status, paradas resumidas,
      preferencias e pontos fixos. */
@@ -252,6 +262,7 @@
         stops: state ? state.stops.map(function (s) {
           return {
             id: s.id, lat: s.lat, lon: s.lon, address: s.address,
+            manual: !!s.manual,
             bairro: s.bairro, stopLabel: s.stopLabel,
             subLabel: s.subLabel || null, unitLabel: s.unitLabel || '',
             semSequencia: !!s.semSequencia, sequences: s.sequences || [],
@@ -336,6 +347,14 @@
 
   function load() {
     try {
+      manualDraft = Rota.sanitizeManualDraft(
+        JSON.parse(localStorage.getItem(LS_MANUAL) || '[]'));
+    } catch (e) { manualDraft = []; }
+    try {
+      var rawGeo = JSON.parse(localStorage.getItem(LS_GEOCODE) || '{}');
+      if (rawGeo && typeof rawGeo === 'object') geocodeCache = rawGeo;
+    } catch (e) { geocodeCache = {}; }
+    try {
       var rawS = localStorage.getItem(LS_SETTINGS);
       if (rawS) settings = Rota.sanitizeSettings(JSON.parse(rawS));
     } catch (e) {
@@ -348,7 +367,7 @@
       var raw = localStorage.getItem(LS_KEY);
       if (raw) rawState = JSON.parse(raw);
     } catch (e) {
-      loadWarning = 'A rota salva estava corrompida e foi descartada. Importe a planilha de novo.';
+      loadWarning = 'A rota salva estava corrompida e foi descartada. Monte a rota de novo.';
       try { localStorage.removeItem(LS_KEY); } catch (e2) {}
       return;
     }
@@ -368,7 +387,7 @@
     var checked = Rota.validateState(rawState);
     if (!checked.state) {
       state = null;
-      loadWarning = 'A rota salva estava inválida e foi descartada. Importe a planilha de novo.';
+      loadWarning = 'A rota salva estava inválida e foi descartada. Monte a rota de novo.';
       try { localStorage.removeItem(LS_KEY); } catch (e) {}
       return;
     }
@@ -592,9 +611,116 @@
     });
   }
 
+
+  /* ---------- localizar endereco digitado ----------
+     Sem custo: Photon e Nominatim sobre dados do OpenStreetMap,
+     o mesmo nos dois lados
+     (Android e web). Fila com 1 consulta por segundo, como pede o
+     servico, e cache no aparelho para nao repetir consulta. Endereco
+     nao encontrado vira erro claro, nunca coordenada inventada. */
+  function saveManualDraft() {
+    try { localStorage.setItem(LS_MANUAL, JSON.stringify(manualDraft)); }
+    catch (e) { warnSaveFailure(); }
+  }
+  function saveGeocodeCache() {
+    try { localStorage.setItem(LS_GEOCODE, JSON.stringify(geocodeCache)); }
+    catch (e) { /* cache e so economia de consulta */ }
+  }
+  function parseTypedCoords(text) {
+    var m = String(text || '').trim().match(
+      /^([+-]?\d+(?:[.,]\d+)?)\s*[,;]\s*([+-]?\d+(?:[.,]\d+)?)$/);
+    if (!m) return null;
+    var point = {
+      lat: Number(m[1].replace(',', '.')),
+      lon: Number(m[2].replace(',', '.'))
+    };
+    if (!Rota.validPoint(point)) return null;
+    return {
+      lat: point.lat, lon: point.lon,
+      displayName: 'Coordenadas ' + point.lat.toFixed(5) + ', ' + point.lon.toFixed(5),
+      bairro: '', city: '', cep: ''
+    };
+  }
+  function geocodeAddress(address) {
+    var typed = parseTypedCoords(address);
+    if (typed) return Promise.resolve(typed);
+    var key = Rota.normAddress(address);
+    if (geocodeCache[key]) return Promise.resolve(geocodeCache[key]);
+    var run = function () {
+      var wait = Math.max(0, 1100 - (Date.now() - lastGeocodeAt));
+      return new Promise(function (resolve) { setTimeout(resolve, wait); })
+        .then(function () {
+          lastGeocodeAt = Date.now();
+          var center = settings.startFixed ||
+            (state && state.stops[0]) ||
+            manualDraft.filter(function (e) { return e.status === 'ok'; })[0];
+          var hasCenter = center && Rota.validPoint(center);
+          function fetchJson(url) {
+            var ctrl = ('AbortController' in window) ? new AbortController() : null;
+            var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 12000) : null;
+            return fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
+              .then(function (r) {
+                if (timer) clearTimeout(timer);
+                if (r.status === 429) {
+                  throw new Error('Muitas buscas seguidas. Espere alguns segundos e tente de novo.');
+                }
+                if (!r.ok) throw new Error('busca falhou');
+                return r.json();
+              })
+              .catch(function (e) {
+                if (timer) clearTimeout(timer);
+                throw e;
+              });
+          }
+          /* Photon primeiro: acha rua em cidade menor onde o Nominatim
+             devolve vazio (conferido em Macaé). Nominatim fica de reserva. */
+          var photonUrl = 'https://photon.komoot.io/api/?limit=1&q=' +
+            encodeURIComponent(address) +
+            (hasCenter ? '&lat=' + center.lat + '&lon=' + center.lon : '');
+          var nominatimUrl = 'https://nominatim.openstreetmap.org/search' +
+            '?format=jsonv2&limit=1&addressdetails=1&countrycodes=br' +
+            '&accept-language=pt-BR&q=' + encodeURIComponent(address) +
+            (hasCenter
+              ? '&viewbox=' + (center.lon - 0.6) + ',' + (center.lat + 0.6) +
+                ',' + (center.lon + 0.6) + ',' + (center.lat - 0.6)
+              : '');
+          return fetchJson(photonUrl)
+            .then(function (data) { return Rota.parsePhotonResults(data); })
+            .catch(function (e) {
+              if (e && /Muitas buscas/.test(e.message || '')) throw e;
+              return null;
+            })
+            .then(function (found) {
+              if (found) return found;
+              return fetchJson(nominatimUrl)
+                .then(function (data) { return Rota.parseGeocodeResults(data); })
+                .catch(function (e) {
+                  if (e && /Muitas buscas/.test(e.message || '')) throw e;
+                  throw new Error('Sem conexão para localizar o endereço. Tente de novo com internet.');
+                });
+            })
+            .then(function (found) {
+              if (!found) {
+                throw new Error('Endereço não encontrado. Confira rua, número e cidade.');
+              }
+              geocodeCache[key] = found;
+              saveGeocodeCache();
+              return found;
+            });
+        });
+    };
+    var p = geocodeQueue.then(run, run);
+    geocodeQueue = p.catch(function () {});
+    return p;
+  }
+
   function defaultStart() {
     var first = state.stops.find(function (s) { return !s.semSequencia; }) || state.stops[0];
-    return { point: { lat: first.lat, lon: first.lon }, label: 'primeira parada da planilha' };
+    return {
+      point: { lat: first.lat, lon: first.lon },
+      label: state.source === 'manual'
+        ? 'primeira entrega da lista' : 'primeira parada da planilha'
+    };
   }
 
   /* Reotimiza do GPS atual; se o GPS falhar ou estiver impreciso demais,
@@ -679,6 +805,7 @@
         ? { lat: settings.startFixed.lat, lon: settings.startFixed.lon }
         : { lat: first.lat, lon: first.lon };
       state = {
+        source: 'planilha',
         stops: parsed.stops,
         order: parsed.stops.map(function (st) { return st.id; }),
         status: {},
@@ -699,6 +826,7 @@
         importedAt: new Date().toISOString()
       };
       history = [];
+      showSummary = false;
       tab = 'proxima';
       ensureOrderInvariant();
       save(); render();
@@ -747,6 +875,7 @@
   /* "Stop 18A · Apto 204" / "Stop 7" / "sem sequência" */
   function pointLabel(s) {
     if (!s) return '';
+    if (s.manual) return s.unitLabel || 'entrega digitada';
     var base = s.semSequencia ? 'sem sequência' : 'Stop ' + (s.subLabel || s.stopLabel);
     return s.unitLabel ? base + ' · ' + s.unitLabel : base;
   }
@@ -759,6 +888,9 @@
     }
     var street = String(next.address || '').split(',')[0].trim();
     var km = Rota.haversineKm(current, next);
+    if (next.manual) {
+      return 'Depois: ' + (street || pointLabel(next)) + ' (' + fmtKm(km) + ')';
+    }
     return 'Depois: ' + pointLabel(next) + (street ? ' · ' + street : '') +
       ' (' + fmtKm(km) + ')';
   }
@@ -795,7 +927,7 @@
       state.startLabel = 'última entrega';
       save(); render();
       routeNote = 'Mesmo local: próximo é ' + pointLabel(stopById(sameLocalPending[0])) +
-        ' — outra unidade, sem precisar navegar.';
+        ', outra unidade, sem precisar navegar.';
       optimizeToast('');
       return;
     }
@@ -818,8 +950,8 @@
     save(); render();
     feedback('pular');
     toast(block.length > 1
-      ? 'Mesmo local pulado (' + block.length + ' entregas) — vai pro fim da rota.'
-      : 'Pulado — vai pro fim da rota.', { undo: true });
+      ? 'Mesmo local pulado (' + block.length + ' entregas), vai pro fim da rota.'
+      : 'Pulado, vai pro fim da rota.', { undo: true });
     optimizeFromGps(block, { lat: target.lat, lon: target.lon }, 'local pulado');
   }
   function undo() {
@@ -842,14 +974,16 @@
     toast('Ação desfeita.');
   }
   function clearAll() {
-    if (!confirm('Apagar tudo deste aparelho: rota, progresso e locais fixos ' +
-        '(começo/fim, ex.: casa/galpão)?')) return;
+    if (!confirm('Apagar deste aparelho: rota, progresso, locais fixos ' +
+        '(começo/fim, ex.: casa/galpão) e endereços digitados?')) return;
     bumpGen();
-    state = null; history = [];
+    state = null; history = []; showSummary = false;
+    manualDraft = []; manualTextDraft = ''; editingManualId = null;
     settings.startFixed = null;
     settings.endFixed = null;
     try {
       localStorage.removeItem(LS_KEY);
+      localStorage.removeItem(LS_MANUAL);
       localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
     } catch (e) { warnSaveFailure(); }
     mirrorToNative();
@@ -898,6 +1032,137 @@
     return '⏱ ' + parts.join(' · ');
   }
 
+
+  /* ---------- resumo do fim do dia ---------- */
+  var showSummary = false;
+  function daySummary() {
+    return Rota.summarizeDay(state, Date.now());
+  }
+  function summaryEtaLabel(sum) {
+    if (!sum || sum.complete || !sum.pendingStops) return null;
+    var info = paceInfo();
+    return info && info.est && info.est.etaMs ? fmtHora(info.est.etaMs) : null;
+  }
+  function summaryHtml() {
+    var sum = daySummary();
+    var eta = summaryEtaLabel(sum);
+    var lines = Rota.summaryCardLines(sum, eta);
+    var title = sum.complete ? 'Rota concluída!' : 'Resumo do dia até aqui';
+    var sub = sum.complete
+      ? 'Todas as ' + sum.totalStops + ' paradas entregues.' +
+        (sum.finishedAt ? ' Terminou às ' + fmtHora(sum.finishedAt) + '.' : '')
+      : sum.deliveredStops + ' de ' + sum.totalStops + ' paradas feitas.';
+    var cells = lines.map(function (l) {
+      return '<div class="sumcell"><strong>' + esc(l.value) + '</strong><span>' +
+        esc(l.label) + '</span></div>';
+    }).join('');
+    var note = sum.startedAt ? '' :
+      '<p class="hint">Essa rota começou antes do registro de horário, ' +
+      'então tempo e ritmo não aparecem aqui.</p>';
+    return '<section class="summary" aria-label="Resumo do dia">' +
+      '<div class="sumhead"><span class="sumcheck">✓</span><div>' +
+      '<h2>' + esc(title) + '</h2><p>' + esc(sub) + '</p></div></div>' +
+      '<div class="sumgrid">' + cells + '</div>' + note +
+      '<div class="navrow">' +
+        '<button class="btn primary" data-summary="share">Compartilhar card</button>' +
+        '<button class="btn ghost" data-summary="download">Baixar imagem</button>' +
+        '</div>' +
+      (sum.complete ? '' :
+        '<button class="expand" data-summary="close">Voltar pra rota</button>') +
+      '</section>';
+  }
+  function drawSummaryCard(sum, eta, logo) {
+    var W = 1080, H = 1350;
+    var canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    var c = canvas.getContext('2d');
+    c.fillStyle = '#F5F4EF'; c.fillRect(0, 0, W, H);
+    c.fillStyle = '#5B2CBE'; c.fillRect(0, 0, W, 330);
+    c.fillStyle = '#A3E635'; c.fillRect(0, 330, W, 14);
+    if (logo) c.drawImage(logo, 72, 72, 150, 150);
+    c.fillStyle = '#FFFFFF';
+    c.font = '800 64px system-ui, sans-serif';
+    c.fillText(sum.complete ? 'Rota concluída' : 'Meu dia até aqui', 72, 292);
+    var hoje = new Date();
+    var data = ('0' + hoje.getDate()).slice(-2) + '/' +
+      ('0' + (hoje.getMonth() + 1)).slice(-2) + '/' + hoje.getFullYear();
+    c.font = '600 40px system-ui, sans-serif';
+    c.fillStyle = '#D9CCFF';
+    c.fillText(data, 760, 150);
+    var lines = Rota.summaryCardLines(sum, eta);
+    var colW = 444, rowH = 250, x0 = 72, y0 = 420;
+    lines.forEach(function (l, i) {
+      var x = x0 + (i % 2) * (colW + 48);
+      var y = y0 + Math.floor(i / 2) * rowH;
+      c.fillStyle = '#FFFFFF';
+      c.beginPath();
+      if (c.roundRect) c.roundRect(x, y, colW, 210, 28);
+      else c.rect(x, y, colW, 210);
+      c.fill();
+      c.fillStyle = i === 0 ? '#5B2CBE' : '#171321';
+      c.font = '800 96px system-ui, sans-serif';
+      c.fillText(l.value, x + 36, y + 118);
+      c.fillStyle = '#625D73';
+      c.font = '600 38px system-ui, sans-serif';
+      c.fillText(l.label, x + 36, y + 172);
+    });
+    c.fillStyle = '#5B2CBE';
+    c.font = '800 44px system-ui, sans-serif';
+    c.fillText('VaiNaOrdem', 72, H - 110);
+    c.fillStyle = '#625D73';
+    c.font = '600 38px system-ui, sans-serif';
+    c.fillText('@vainaordem · entregas na ordem', 72, H - 52);
+    return canvas;
+  }
+  function summaryCanvas() {
+    return new Promise(function (resolve) {
+      var sum = daySummary();
+      var eta = summaryEtaLabel(sum);
+      var img = new Image();
+      img.onload = function () { resolve(drawSummaryCard(sum, eta, img)); };
+      img.onerror = function () { resolve(drawSummaryCard(sum, eta, null)); };
+      img.src = bridge ? 'icon-512.png' : 'icons/icon-512.png';
+    });
+  }
+  function shareSummaryCard() {
+    summaryCanvas().then(function (canvas) {
+      var text = 'Meu dia de entregas com o VaiNaOrdem.';
+      if (bridge && bridge.shareImage) {
+        var b64 = canvas.toDataURL('image/png').split(',')[1];
+        bridge.shareImage(b64, 'vainaordem-resumo.png', text);
+        return;
+      }
+      canvas.toBlob(function (blob) {
+        if (!blob) { toast('Não consegui gerar a imagem.'); return; }
+        var file = new File([blob], 'vainaordem-resumo.png', { type: 'image/png' });
+        if (navigator.share && navigator.canShare &&
+            navigator.canShare({ files: [file] })) {
+          navigator.share({ files: [file], text: text }).catch(function () {});
+        } else {
+          downloadBlob(blob);
+          toast('Imagem baixada. É só mandar no grupo.');
+        }
+      }, 'image/png');
+    });
+  }
+  function downloadBlob(blob) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'vainaordem-resumo.png';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  }
+  function downloadSummaryCard() {
+    if (bridge && bridge.shareImage) { shareSummaryCard(); return; }
+    summaryCanvas().then(function (canvas) {
+      canvas.toBlob(function (blob) {
+        if (blob) downloadBlob(blob);
+        else toast('Não consegui gerar a imagem.');
+      }, 'image/png');
+    });
+  }
+
   /* ---------- render ---------- */
   function mapsUrl(s) {
     return 'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lon + '&travelmode=driving';
@@ -913,22 +1178,25 @@
     if (done) badges += '<span class="badge ok">entregue</span>';
 
     var seqs = s.packages.map(function (p) { return p.sequence; }).filter(Boolean);
-    var planilhaTxt = s.semSequencia
-      ? 'Parada na planilha: sem sequência'
-      : 'Parada na planilha: Stop ' + (s.subLabel || s.stopLabel);
-    if (s.unitLabel) planilhaTxt += ' · ' + s.unitLabel;
+    var planilhaTxt = s.manual
+      ? 'Endereço digitado' + (s.unitLabel ? ' · ' + s.unitLabel : '')
+      : (s.semSequencia
+        ? 'Parada na planilha: sem sequência'
+        : 'Parada na planilha: Stop ' + (s.subLabel || s.stopLabel));
+    if (!s.manual && s.unitLabel) planilhaTxt += ' · ' + s.unitLabel;
     if (seqs.length) planilhaTxt += ' · Seq. ' + seqs.join(', ');
     var rotaTxt = opts.routePosition
       ? '<span class="rotapos">' + opts.routePosition + 'ª entrega da rota</span>' : '';
-    var planilha = '<div class="planilha">📋 ' + esc(planilhaTxt) + rotaTxt + '</div>';
+    var planilha = '<div class="planilha">' + (s.manual ? '✍️ ' : '📋 ') +
+      esc(planilhaTxt) + rotaTxt + '</div>';
     if (opts.sameLocal && !done) {
-      badges += '<span class="badge warn">mesmo local — próximo apartamento/unidade, sem navegar</span>';
+      badges += '<span class="badge warn">mesmo local, próxima unidade, sem navegar</span>';
     }
 
     var obs = s.observacoes.length
       ? '<div class="obs">⚠ ' + s.observacoes.map(esc).join(' · ') + '</div>' : '';
-    var pkgs = '<div class="pkgs">' + s.packages.map(function (p) {
-      var parts = ['Seq. ' + (p.sequence || '—')];
+    var pkgs = s.manual ? '' : '<div class="pkgs">' + s.packages.map(function (p) {
+      var parts = [p.sequence ? 'Seq. ' + p.sequence : 'sem Seq.'];
       if (p.code) parts.push(p.code);
       return '<div class="pkgrow">' + parts.map(esc).join(' · ') + '</div>';
     }).join('') + '</div>';
@@ -962,9 +1230,297 @@
     catch (e) { return { supported: false, permission: false }; }
   }
 
+
+  /* ---------- dados: planilha ou enderecos digitados ---------- */
+  function manualOkCount() {
+    return manualDraft.filter(function (e) { return e.status === 'ok'; }).length;
+  }
+  function manualListHtml() {
+    if (!manualDraft.length) return '';
+    var items = manualDraft.map(function (e) {
+      var status;
+      if (e.status === 'ok') {
+        var where = e.displayName && e.displayName !== e.address
+          ? e.displayName + ' · ' : '';
+        status = '<span class="manualstatus ok">✓ ' + esc(where) +
+          e.lat.toFixed(5) + ', ' + e.lon.toFixed(5) + '</span>';
+      } else if (e.status === 'erro') {
+        status = '<span class="manualstatus erro">⚠ ' +
+          esc(e.error || 'Endereço não localizado.') + '</span>';
+      } else {
+        status = '<span class="manualstatus">Localizando…</span>';
+      }
+      var retry = e.status === 'erro'
+        ? '<button data-manual-act="retry" data-id="' + esc(e.id) + '">Tentar de novo</button>'
+        : '';
+      return '<div class="manualitem"><div class="manualmain"><strong>' +
+        esc(e.address) + '</strong>' + status + '</div>' +
+        '<div class="manualactions">' + retry +
+        '<button data-manual-act="edit" data-id="' + esc(e.id) + '">Editar</button>' +
+        '<button data-manual-act="remove" data-id="' + esc(e.id) + '">Remover</button>' +
+        '</div></div>';
+    }).join('');
+    return items +
+      '<button class="danger-link" data-manual-act="clear">Limpar lista digitada</button>';
+  }
+  function renderManualList() {
+    var list = $('manualList');
+    if (list) list.innerHTML = manualListHtml();
+    var btn = $('manualRouteBtn');
+    if (btn) {
+      var ok = manualOkCount();
+      btn.disabled = !ok || manualBusy;
+      btn.textContent = ok
+        ? 'Otimizar ' + ok + (ok === 1 ? ' endereço' : ' endereços')
+        : 'Otimizar endereços digitados';
+    }
+    var add = $('manualAddBtn');
+    if (add) add.disabled = manualBusy;
+  }
+  function dataHtml() {
+    var current = state
+      ? '<p class="hint">Rota atual: ' +
+        (state.source === 'manual' ? 'endereços digitados' : 'planilha importada') +
+        ', ' + state.stops.length +
+        (state.stops.length === 1 ? ' parada.' : ' paradas.') + '</p>'
+      : '';
+    return '<h2 class="section">Dados da rota</h2>' +
+      '<article class="card">' +
+        '<p class="hint"><strong>Planilha ou endereços digitados.</strong> ' +
+        'Os dois viram a mesma rota otimizada, com Maps/Waze parada por parada.</p>' +
+        current +
+        '<button class="btn small ghost" id="importBtn2" style="width:100%">' +
+          (state ? 'Importar outra planilha' : 'Importar planilha') + '</button>' +
+        '<p class="hint" style="margin-top:16px">Sem planilha? Digite um endereço ' +
+        'ou cole a lista, um por linha, com rua, número e cidade. Vale o que ' +
+        'chegou no WhatsApp ou no papel. Entram até ' + Rota.MAX_MANUAL +
+        ' endereços por rota.</p>' +
+        '<textarea class="addrtext" id="manualText" rows="4" ' +
+          'placeholder="Rua das Flores, 123, Centro, Macaé&#10;Avenida Brasil, 456, casa 2, Macaé">' +
+          esc(manualTextDraft) + '</textarea>' +
+        '<div class="navrow" style="margin-top:8px">' +
+          '<button class="btn small" id="manualAddBtn">' +
+            (editingManualId ? 'Salvar endereço' : 'Adicionar endereço(s)') + '</button>' +
+          (editingManualId
+            ? '<button class="btn small ghost" id="manualCancelBtn">Cancelar edição</button>'
+            : '') +
+        '</div>' +
+        '<div id="manualList">' + manualListHtml() + '</div>' +
+        '<button class="btn primary" id="manualRouteBtn" style="width:100%;margin-top:14px"' +
+          (manualOkCount() && !manualBusy ? '' : ' disabled') + '>' +
+          (manualOkCount()
+            ? 'Otimizar ' + manualOkCount() +
+              (manualOkCount() === 1 ? ' endereço' : ' endereços')
+            : 'Otimizar endereços digitados') + '</button>' +
+        '<p class="hint" style="margin-top:10px">Localizar endereço usa internet ' +
+        'e consulta o OpenStreetMap. Confira o endereço encontrado na lista ' +
+        'antes de otimizar.</p>' +
+      '</article>';
+  }
+  function locateManualEntry(entry) {
+    entry.status = 'pendente'; entry.error = '';
+    saveManualDraft(); renderManualList();
+    return geocodeAddress(entry.address)
+      .then(function (found) {
+        entry.lat = found.lat; entry.lon = found.lon;
+        entry.displayName = found.displayName || '';
+        entry.bairro = found.bairro || ''; entry.city = found.city || '';
+        entry.cep = found.cep || '';
+        entry.status = 'ok'; entry.error = '';
+      })
+      .catch(function (e) {
+        entry.lat = null; entry.lon = null; entry.displayName = '';
+        entry.status = 'erro';
+        entry.error = e && e.message ? e.message : 'Endereço não localizado.';
+      })
+      .then(function () { saveManualDraft(); renderManualList(); });
+  }
+  function addManualAddresses() {
+    if (manualBusy) return;
+    var input = $('manualText');
+    var lines = Rota.parseManualAddresses(input ? input.value : manualTextDraft);
+    if (!lines.length) {
+      toast('Digite ou cole pelo menos um endereço, um por linha.');
+      return;
+    }
+    var targets = [];
+    if (editingManualId) {
+      var editing = manualDraft.filter(function (e) {
+        return e.id === editingManualId;
+      })[0];
+      if (!editing) { editingManualId = null; render(); return; }
+      editing.address = lines[0];
+      targets = [editing];
+      editingManualId = null;
+    } else {
+      var capacity = Rota.MAX_MANUAL - manualDraft.length;
+      if (capacity <= 0) {
+        toast('Limite de ' + Rota.MAX_MANUAL + ' endereços digitados por rota.');
+        return;
+      }
+      if (lines.length > capacity) {
+        var totalLines = lines.length;
+        lines = lines.slice(0, capacity);
+        toast('Entraram ' + lines.length + ' de ' + totalLines +
+          ' endereços. Limite de ' + Rota.MAX_MANUAL + ' por rota.',
+          { duration: 8000 });
+      }
+      lines.forEach(function (address, i) {
+        var entry = {
+          id: 'manual-' + Date.now() + '-' + i + '-' +
+            Math.floor(Math.random() * 100000),
+          address: address, lat: null, lon: null, displayName: '',
+          bairro: '', city: '', cep: '', status: 'pendente', error: ''
+        };
+        manualDraft.push(entry);
+        targets.push(entry);
+      });
+    }
+    manualTextDraft = '';
+    saveManualDraft();
+    render();
+    manualBusy = true;
+    setBusy(true, 'Localizando endereço 1 de ' + targets.length + '…');
+    renderManualList();
+    var chain = Promise.resolve();
+    targets.forEach(function (entry, i) {
+      chain = chain.then(function () {
+        setBusy(true, 'Localizando endereço ' + (i + 1) +
+          ' de ' + targets.length + '…');
+        return locateManualEntry(entry);
+      });
+    });
+    chain.then(function () {
+      manualBusy = false;
+      setBusy(false);
+      renderManualList();
+      var ok = targets.filter(function (e) { return e.status === 'ok'; }).length;
+      var bad = targets.length - ok;
+      toast(bad
+        ? ok + ' localizado(s), ' + bad + ' para conferir na lista.'
+        : ok + (ok === 1 ? ' endereço localizado.' : ' endereços localizados.'),
+        { duration: bad ? 7000 : 3400 });
+      feedback(bad ? 'erro' : 'entregue');
+    });
+  }
+  function createManualRoute() {
+    if (manualBusy) return;
+    var okEntries = manualDraft.filter(function (e) { return e.status === 'ok'; });
+    var bad = manualDraft.length - okEntries.length;
+    if (!okEntries.length) {
+      toast('Adicione e localize pelo menos um endereço antes de otimizar.');
+      return;
+    }
+    if (bad && !confirm(bad + ' endereço(s) não localizado(s) ficam fora ' +
+        'desta rota. Otimizar os outros ' + okEntries.length + '?')) return;
+    if (state && (deliveredIds().length > 0 || pendingIds().length > 0) &&
+        !confirm('Montar a rota com os endereços digitados e substituir a rota atual?')) {
+      return;
+    }
+    var parsed = Rota.buildManualStops(okEntries);
+    if (!parsed.stops.length) {
+      toast('Nenhum endereço localizado para montar a rota.');
+      return;
+    }
+    bumpGen();
+    var first = parsed.stops[0];
+    var provisional = settings.startFixed && settings.useFixedStart
+      ? { lat: settings.startFixed.lat, lon: settings.startFixed.lon }
+      : { lat: first.lat, lon: first.lon };
+    state = {
+      source: 'manual',
+      stops: parsed.stops,
+      order: parsed.stops.map(function (st) { return st.id; }),
+      status: {},
+      deliveredAt: {},
+      startedAt: Date.now(),
+      rev: 0,
+      method: null,
+      startLabel: settings.startFixed && settings.useFixedStart
+        ? (settings.startFixed.label || 'partida fixa')
+        : 'primeira entrega da lista',
+      startPoint: provisional,
+      matrix: null, matrixIds: null, durations: null,
+      fileName: 'Endereços digitados',
+      problems: manualDraft.filter(function (e) { return e.status !== 'ok'; })
+        .map(function (e, i) {
+          return {
+            linha: i + 1, codigo: '', endereco: e.address,
+            motivo: e.error || 'endereço não localizado', tipo: 'excluido'
+          };
+        }),
+      totalPacotes: parsed.totalPacotes,
+      totalPlanilha: parsed.totalPacotes,
+      totalStops: parsed.stops.length,
+      importedAt: new Date().toISOString()
+    };
+    history = [];
+    showSummary = false;
+    tab = 'proxima';
+    ensureOrderInvariant();
+    save(); render();
+    toast(parsed.totalPacotes +
+      (parsed.totalPacotes === 1 ? ' entrega digitada em ' : ' entregas digitadas em ') +
+      parsed.stops.length + (parsed.stops.length === 1 ? ' parada.' : ' paradas.'));
+    feedback('entregue');
+    initialOptimize();
+  }
+  function manualAction(act, id) {
+    if (manualBusy) return;
+    var entry = manualDraft.filter(function (e) { return e.id === id; })[0];
+    if (act === 'clear') {
+      if (!confirm('Limpar a lista de endereços digitados?')) return;
+      manualDraft = []; editingManualId = null; manualTextDraft = '';
+      saveManualDraft(); render();
+      return;
+    }
+    if (!entry) return;
+    if (act === 'remove') {
+      manualDraft = manualDraft.filter(function (e) { return e.id !== id; });
+      if (editingManualId === id) { editingManualId = null; manualTextDraft = ''; }
+      saveManualDraft(); render();
+    } else if (act === 'edit') {
+      editingManualId = id;
+      manualTextDraft = entry.address;
+      render();
+      var input = $('manualText');
+      if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    } else if (act === 'retry') {
+      manualBusy = true;
+      setBusy(true, 'Localizando endereço…');
+      renderManualList();
+      locateManualEntry(entry).then(function () {
+        manualBusy = false;
+        setBusy(false);
+        renderManualList();
+        toast(entry.status === 'ok'
+          ? 'Endereço localizado.'
+          : (entry.error || 'Endereço não localizado.'),
+          { duration: entry.status === 'ok' ? 3400 : 7000 });
+      });
+    }
+  }
+
   function fixedPointText(p) {
     if (!p) return 'não definido';
-    return (p.label || 'local fixo') + ' (' + p.lat.toFixed(5) + ', ' + p.lon.toFixed(5) + ')';
+    return (p.address || p.label || 'local fixo') +
+      ' (' + p.lat.toFixed(5) + ', ' + p.lon.toFixed(5) + ')';
+  }
+  function fixedBlockHtml(kind, title, point) {
+    var inputId = kind === 'start' ? 'startAddress' : 'endAddress';
+    return '<div class="fixedblock">' +
+      '<p class="hint"><strong>' + title + ':</strong> ' +
+        esc(fixedPointText(point)) + '</p>' +
+      '<div class="addrrow">' +
+        '<input id="' + inputId + '" value="' + esc(point && point.address ? point.address : '') +
+          '" placeholder="Endereço do ' + (kind === 'start' ? 'começo' : 'fim') +
+          ' (rua, número, cidade)" autocomplete="street-address">' +
+        '<button class="btn small" data-fixed="' + kind + '-address">Usar</button>' +
+      '</div>' +
+      '<div class="navrow">' +
+        '<button class="btn small ghost" data-fixed="' + kind + '-here">Onde estou</button>' +
+        '<button class="btn small ghost" data-fixed="' + kind + '-clear">Limpar</button>' +
+      '</div></div>';
   }
 
   function settingsHtml() {
@@ -981,7 +1537,7 @@
     } else {
       overlayBlock =
         '<p class="hint">Aparece ao sair do app com uma rota ativa. Toque marca entregue e ' +
-        'já abre a próxima parada — outra unidade no mesmo prédio só atualiza o botão, sem ' +
+        'já abre a próxima parada, outra unidade no mesmo local só atualiza o botão, sem ' +
         'reabrir a navegação. Arraste pra mover; toque longo abre o VaiNaOrdem.</p>' +
         '<button class="btn small ' + (settings.overlayEnabled ? 'danger' : '') + '" id="overlayToggleBtn">' +
         (settings.overlayEnabled ? 'Desativar botão flutuante' : 'Ativar botão flutuante') + '</button>';
@@ -999,25 +1555,19 @@
     var paceDetail = state && pendingIds().length
       ? '<p class="hint">' + esc(paceText()) + '</p>' : '';
 
-    return '<h2 class="section">Botão flutuante</h2>' +
-      '<article class="card">' + overlayBlock + '</article>' +
+    return dataHtml() +
 
       '<h2 class="section">Onde começo / onde termino</h2>' +
       '<article class="card">' +
-        '<p class="hint"><strong>Começo:</strong> ' + esc(fixedPointText(settings.startFixed)) + '<br>' +
-        '<strong>Fim:</strong> ' + esc(fixedPointText(settings.endFixed)) + '</p>' +
-        '<div class="navrow">' +
-          '<button class="btn small ghost" data-fixed="start-here">Começo = onde estou</button>' +
-          '<button class="btn small ghost" data-fixed="end-here">Fim = onde estou</button>' +
-        '</div>' +
-        '<div class="navrow">' +
-          '<button class="btn small ghost" data-fixed="start-clear">Limpar começo</button>' +
-          '<button class="btn small ghost" data-fixed="end-clear">Limpar fim</button>' +
-        '</div>' +
+        '<p class="hint">Escolha onde a rota começa e termina: endereço ' +
+        'digitado ou onde você está agora.</p>' +
+        fixedBlockHtml('start', 'Começo', settings.startFixed) +
+        fixedBlockHtml('end', 'Fim', settings.endFixed) +
         '<label class="check"><input type="checkbox" id="useFixedStart" ' +
-          (settings.useFixedStart ? 'checked' : '') + '> Começar do local fixo ao importar ' +
+          (settings.useFixedStart ? 'checked' : '') + '> Começar do local fixo ao montar a rota ' +
           '(senão, da sua localização)</label>' +
-        '<p class="hint">Com chegada fixa, a rota termina nela.</p>' +
+        '<p class="hint">Com chegada fixa, a rota termina nela. Buscar ' +
+        'endereço usa internet e consulta o OpenStreetMap.</p>' +
         '<details class="advanced"><summary>Opções avançadas</summary>' +
           '<div class="manual">' +
             '<input id="manualLat" inputmode="decimal" placeholder="Latitude (ex.: -22.3700)">' +
@@ -1033,6 +1583,9 @@
           '<button class="btn small ghost" id="stopMinutesBtn">Salvar</button>' +
         '</details>' +
       '</article>' +
+
+      '<h2 class="section">Botão flutuante</h2>' +
+      '<article class="card">' + overlayBlock + '</article>' +
 
       '<h2 class="section">Imprimir</h2>' +
       '<article class="card">' +
@@ -1066,10 +1619,8 @@
         '</nav>' +
       '</article>' +
 
-      (state
-        ? '<button class="btn small ghost" id="importBtn2" style="width:100%;margin-top:18px">' +
-            'Importar outra planilha</button>' +
-          '<button class="danger-link" id="clearBtn">Apagar tudo (rota e locais fixos)</button>'
+      (state || manualDraft.length
+        ? '<button class="danger-link" id="clearBtn">Apagar rota, locais fixos e endereços digitados</button>'
         : '');
   }
 
@@ -1080,12 +1631,12 @@
       if (p.linha) head.push('Linha ' + p.linha);
       if (p.codigo) head.push(p.codigo);
       return '<div class="pkgrow">' +
-        (head.length ? '<strong>' + esc(head.join(' · ')) + '</strong> — ' : '') +
+        (head.length ? '<strong>' + esc(head.join(' · ')) + '</strong>: ' : '') +
         esc(p.motivo) +
         (p.endereco ? '<br>' + esc(p.endereco) : '') + '</div>';
     }).join('');
     return '<details class="problems"><summary>⚠ ' + state.problems.length +
-      ' item(ns) para revisar da importação</summary>' +
+      ' item(ns) para revisar</summary>' +
       '<div class="pkgs">' + items + '</div></details>';
   }
 
@@ -1125,15 +1676,14 @@
     var view = $('view');
     if (tab === 'proxima') {
       if (!pend.length) {
-        view.innerHTML = '<div class="finished">🎉<h2>Rota concluída!</h2><p>Todas as ' +
-          state.stops.length + ' entregas foram feitas.</p></div>';
+        view.innerHTML = summaryHtml();
       } else {
         var current = stopById(pend[0]);
         var next = pend[1] ? stopById(pend[1]) : null;
         var sameLocalNow = done.map(stopById).some(function (s) {
           return Rota.sameLocation(s, current);
         });
-        view.innerHTML = problemsHtml() +
+        view.innerHTML = (showSummary ? summaryHtml() : '') + problemsHtml() +
           '<h2 class="section">Próxima entrega</h2>' +
           stopCard(current, done.length + 1, {
             actions: true, routePosition: done.length + 1, sameLocal: sameLocalNow,
@@ -1177,7 +1727,7 @@
   function printItem(s, pos) {
     return {
       pos: pos,
-      stopText: pointLabel(s),
+      stopText: s.manual ? 'Entrega digitada' : pointLabel(s),
       sequences: s.packages.map(function (p) { return p.sequence; }).filter(Boolean),
       codes: s.codes || [],
       address: s.address,
@@ -1188,15 +1738,19 @@
     };
   }
   function printRoute(kind) {
-    if (!state) { toast('Importe uma planilha antes de imprimir.'); return; }
+    if (!state) { toast('Monte uma rota antes de imprimir.'); return; }
     var pend = pendingIds(), done = deliveredIds();
     var totals = remainingTotals();
     var info = paceInfo();
-    var summary = (state.totalPlanilha > state.totalPacotes
-        ? state.totalPacotes + ' de ' + state.totalPlanilha + ' pacotes importados'
-        : state.totalPacotes + ' pacotes') +
+    var summary = (state.source === 'manual'
+        ? state.totalPacotes + ' entregas digitadas'
+        : (state.totalPlanilha > state.totalPacotes
+          ? state.totalPacotes + ' de ' + state.totalPlanilha + ' pacotes importados'
+          : state.totalPacotes + ' pacotes')) +
       ' · ' + state.stops.length + ' paradas · ' +
-      (state.totalStops || 0) + ' Stops da planilha · ' + pend.length + ' restantes · ' +
+      (state.source === 'manual'
+        ? '' : (state.totalStops || 0) + ' Stops da planilha · ') +
+      pend.length + ' restantes · ' +
       fmtKm(totals.km) + ' restantes' +
       (info.est.basis !== 'concluida'
         ? ' · previsão de término às ' + fmtHora(info.est.etaMs) + ' (estimativa)' : '');
@@ -1218,7 +1772,7 @@
       loadingItems: loadingItems
     });
     if (bridge && bridge.printHtml) {
-      bridge.printHtml(html, 'VaiNaOrdem — ' +
+      bridge.printHtml(html, 'VaiNaOrdem: ' +
         (kind === 'carregamento' ? 'carregamento' : 'rota') + ' ' + dateLabel);
     } else {
       // Web: a folha vai isolada num iframe (CSS proprio, P&B) e o
@@ -1292,6 +1846,32 @@
     });
     var importBtn2 = $('importBtn2');
     if (importBtn2) importBtn2.addEventListener('click', function () { $('fileInput').click(); });
+    var manualText = $('manualText');
+    if (manualText) {
+      manualText.addEventListener('input', function () {
+        manualTextDraft = manualText.value;
+      });
+      manualText.addEventListener('keydown', function (ev) {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') addManualAddresses();
+      });
+    }
+    var manualAddBtn = $('manualAddBtn');
+    if (manualAddBtn) manualAddBtn.addEventListener('click', addManualAddresses);
+    var manualRouteBtn = $('manualRouteBtn');
+    if (manualRouteBtn) manualRouteBtn.addEventListener('click', createManualRoute);
+    var manualCancelBtn = $('manualCancelBtn');
+    if (manualCancelBtn) manualCancelBtn.addEventListener('click', function () {
+      editingManualId = null; manualTextDraft = ''; render();
+    });
+    ['startAddress', 'endAddress'].forEach(function (id) {
+      var input = $(id);
+      if (!input) return;
+      input.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          fixedAction(id === 'startAddress' ? 'start-address' : 'end-address');
+        }
+      });
+    });
     var clearBtn = $('clearBtn');
     if (clearBtn) clearBtn.addEventListener('click', clearAll);
     var smBtn = $('stopMinutesBtn');
@@ -1327,6 +1907,41 @@
       settings.endFixed = null;
       return done('Chegada fixa limpa.', state ? currentStart() : null);
     }
+    if (kind === 'start-address' || kind === 'end-address') {
+      var input = $(kind === 'start-address' ? 'startAddress' : 'endAddress');
+      var address = input ? input.value.trim() : '';
+      if (address.length < 5) {
+        toast('Digite o endereço com rua, número e cidade.');
+        return;
+      }
+      var genAddr = opGen;
+      setBusy(true, 'Localizando endereço…');
+      geocodeAddress(address).then(function (found) {
+        if (genAddr !== opGen) return;
+        setBusy(false);
+        var point = {
+          lat: found.lat, lon: found.lon,
+          label: address,
+          address: found.displayName || address,
+          source: 'endereco'
+        };
+        if (kind === 'start-address') {
+          settings.startFixed = point;
+          done('Começo salvo: ' + point.address, settings.useFixedStart
+            ? { point: point, label: point.label } : null);
+        } else {
+          settings.endFixed = point;
+          done('Fim salvo: ' + point.address, state ? currentStart() : null);
+        }
+      }).catch(function (e) {
+        if (genAddr !== opGen) return;
+        setBusy(false);
+        feedback('erro');
+        toast(e && e.message ? e.message : 'Não consegui localizar esse endereço.',
+          { duration: 7000 });
+      });
+      return;
+    }
     if (kind === 'start-manual' || kind === 'end-manual') {
       var parseCoord = function (v) {
         var text = String(v || '').trim().replace(/\s/g, '');
@@ -1335,7 +1950,7 @@
       };
       var lat = parseCoord($('manualLat').value);
       var lon = parseCoord($('manualLon').value);
-      var point = { lat: lat, lon: lon, label: kind === 'start-manual' ? 'partida fixa' : 'chegada fixa' };
+      var point = { lat: lat, lon: lon, label: 'coordenadas salvas', address: '', source: 'coordenadas' };
       if (!Rota.validPoint(point)) {
         toast('Coordenadas inválidas.');
         return;
@@ -1360,7 +1975,7 @@
       }
       var point = {
         lat: p.lat, lon: p.lon,
-        label: kind === 'start-here' ? 'partida fixa' : 'chegada fixa'
+        label: 'onde você está', address: '', source: 'localizacao'
       };
       if (kind === 'start-here') {
         settings.startFixed = point;
@@ -1392,6 +2007,20 @@
       if (f) importFile(f);
     });
     $('importBtn').addEventListener('click', function () { $('fileInput').click(); });
+    var manualBtn = $('manualBtn');
+    if (manualBtn) manualBtn.addEventListener('click', function () {
+      tab = 'ajustes';
+      render();
+      var input = $('manualText');
+      if (input) input.focus();
+    });
+    var sumOpen = $('summaryBtn');
+    if (sumOpen) sumOpen.addEventListener('click', function () {
+      if (!state) return;
+      showSummary = !showSummary;
+      tab = 'proxima';
+      render();
+    });
     $('reoptBtn').addEventListener('click', function () {
       if (state && !busy) {
         bumpGen();
@@ -1407,6 +2036,15 @@
       b.addEventListener('click', function () { tab = b.dataset.tab; render(); });
     });
     $('view').addEventListener('click', function (ev) {
+      var manualBtn = ev.target.closest('[data-manual-act]');
+      if (manualBtn) { manualAction(manualBtn.dataset.manualAct, manualBtn.dataset.id); return; }
+      var sumBtn = ev.target.closest('[data-summary]');
+      if (sumBtn) {
+        if (sumBtn.dataset.summary === 'share') shareSummaryCard();
+        else if (sumBtn.dataset.summary === 'download') downloadSummaryCard();
+        else { showSummary = false; render(); }
+        return;
+      }
       var printBtn = ev.target.closest('[data-print]');
       if (printBtn) { printRoute(printBtn.dataset.print); return; }
       var nav = ev.target.closest('[data-nav]');
