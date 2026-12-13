@@ -1610,7 +1610,7 @@
 
       '<h2 class="section">Sobre</h2>' +
       '<article class="card">' +
-        '<p class="hint">VaiNaOrdem · sua planilha vira rota. Você só entrega.</p>' +
+        '<p class="hint">VaiNaOrdem 2.0 · sua planilha vira rota. Você só entrega.</p>' +
         '<nav class="aboutlinks" aria-label="Links oficiais" style="justify-content:flex-start;margin-top:4px">' +
           '<a href="links.html">Todos os links</a>' +
           '<a href="https://github.com/Sircht/vainaordem/releases/latest">APK Android</a>' +
